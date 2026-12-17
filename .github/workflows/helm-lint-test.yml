@@ -1,0 +1,119 @@
+name: Lint and test the Helm chart
+
+on:
+  pull_request:
+    paths:
+      - charts/**
+      - docker/grafana/**
+      - docker/prometheus/**
+      - docker-compose.yml
+      - .github/workflows/helm-lint-test.yml
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # chart-testing compares the charts with the target branch
+          fetch-depth: 0
+      - uses: azure/setup-helm@v4.3.0
+        with:
+          # helm plugin install --verify=false, below, only exists since Helm 4
+          version: v4.3.2
+      - uses: actions/setup-python@v5
+        with:
+          # yamale, installed by chart-testing-action, still uses ast.Num, removed in Python 3.14
+          python-version: "3.13"
+      - uses: helm/chart-testing-action@v2.7.0
+      - name: Lint (Chart.yaml, YAML, helm lint)
+        run: ct lint --target-branch main --chart-dirs charts --check-version-increment=false --validate-maintainers=false
+      - name: Grafana files identical to docker/grafana
+        # Copies, not symlinks: they work on Windows and in the packaged chart
+        run: |
+          diff docker/grafana/grafana.ini charts/petclinic/files/grafana/grafana.ini
+          diff docker/grafana/dashboards/grafana-petclinic-dashboard.json charts/petclinic/files/grafana/grafana-petclinic-dashboard.json
+          diff docker/grafana/provisioning/dashboards/all.yml charts/petclinic/files/grafana/dashboards.yml
+          diff docker/grafana/provisioning/datasources/all.yml charts/petclinic/files/grafana/datasources.yml
+      - name: Third-party image versions aligned with Docker Compose
+        # Uses PyYAML from the chart-testing-action virtualenv.
+        run: |
+          python3 - <<'EOF'
+          import sys
+          import yaml
+
+          def dockerfile_image(path: str) -> str:
+              with open(path, encoding="utf-8") as f:
+                  for line in f:
+                      stripped = line.strip()
+                      if not stripped or stripped.startswith("#"):
+                          continue
+                      parts = stripped.split()
+                      if parts[0].upper() == "FROM":
+                          for token in parts[1:]:
+                              if not token.startswith("--"):
+                                  return token
+              raise SystemExit(f"ERROR: No FROM instruction found in {path}")
+
+          def normalize(image: str) -> str:
+              return image.removeprefix("docker.io/")
+
+          with open("charts/petclinic/values.yaml", encoding="utf-8") as f:
+              values = yaml.safe_load(f)
+
+          with open("docker-compose.yml", encoding="utf-8") as f:
+              compose = yaml.safe_load(f)
+
+          checks = [
+              (
+                  "Prometheus",
+                  "docker/prometheus/Dockerfile",
+                  dockerfile_image("docker/prometheus/Dockerfile"),
+                  "charts/petclinic/values.yaml (prometheus.image)",
+                  values["prometheus"]["image"],
+              ),
+              (
+                  "Grafana",
+                  "docker/grafana/Dockerfile",
+                  dockerfile_image("docker/grafana/Dockerfile"),
+                  "charts/petclinic/values.yaml (grafana.image)",
+                  values["grafana"]["image"],
+              ),
+              (
+                  "Zipkin",
+                  "docker-compose.yml (services.tracing-server.image)",
+                  compose["services"]["tracing-server"]["image"],
+                  "charts/petclinic/values.yaml (zipkin.image)",
+                  values["zipkin"]["image"],
+              ),
+          ]
+
+          errors = []
+          for name, docker_src, docker_img, helm_src, helm_img in checks:
+              if normalize(docker_img) != normalize(helm_img):
+                  errors.append(
+                      f"{name} image mismatch:\n"
+                      f"  {docker_src}: {docker_img}\n"
+                      f"  {helm_src}: {helm_img}"
+                  )
+              else:
+                  print(f"OK {name}: {normalize(docker_img)}")
+
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          EOF
+      - name: Unit tests
+        # Not the helmunittest/helm-unittest image: its user (UID 1000) cannot write
+        # tests/__snapshot__ in the workspace of the runner (UID 1001).
+        # --verify=false: a plugin installed from Git has no signature to verify.
+        run: |
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.0.3 --verify=false
+          helm unittest charts/petclinic
+      - name: README generated from README.md.gotmpl
+        run: |
+          docker run --rm -v "$PWD/charts/petclinic":/helm-docs jnorwood/helm-docs:v1.14.2
+          git diff --exit-code -- charts/petclinic/README.md
