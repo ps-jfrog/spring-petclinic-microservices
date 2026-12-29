@@ -6,7 +6,10 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.samples.petclinic.customers.application.RegisterPet;
+import org.springframework.samples.petclinic.customers.application.UpdatePet;
 import org.springframework.samples.petclinic.customers.model.Owner;
 import org.springframework.samples.petclinic.customers.model.OwnerRepository;
 import org.springframework.samples.petclinic.customers.model.Pet;
@@ -32,6 +35,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  * @author Maciej Szarlinski
  */
 @WebMvcTest(PetResource.class)
+@Import({RegisterPet.class, UpdatePet.class})
 @ActiveProfiles("test")
 class PetResourceTest {
 
@@ -57,6 +61,7 @@ class PetResourceTest {
             .andExpect(content().contentType("application/json"))
             .andExpect(jsonPath("$.id").value(2))
             .andExpect(jsonPath("$.name").value("Basil"))
+            .andExpect(jsonPath("$.birthDate").value("2024-02-29"))
             .andExpect(jsonPath("$.type.id").value(6));
     }
 
@@ -111,6 +116,7 @@ class PetResourceTest {
         verify(petRepository).save(pet);
         assertThat(pet.getId()).isEqualTo(2);
         assertThat(pet.getName()).isEqualTo("Updated");
+        assertThat(pet.getBirthDate()).isEqualTo(LocalDate.of(2020, 1, 1));
     }
 
     @Test
@@ -142,8 +148,46 @@ class PetResourceTest {
                     """))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.name").value("New pet"))
+            .andExpect(jsonPath("$.birthDate").value("2020-01-01"))
             .andExpect(jsonPath("$.type.id").value(6));
     }
+
+    @Test
+    void shouldRejectUpdateWithUnknownPetTypeWithoutChangingPet() throws Exception {
+        Pet pet = setupPet();
+        given(petRepository.findById(2)).willReturn(Optional.of(pet));
+        given(petRepository.findPetTypeById(999)).willReturn(Optional.empty());
+
+        mvc.perform(put("/owners/2/pets/2")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"name": "Updated", "typeId": 999, "birthDate": "2020-01-01"}
+                    """))
+            .andExpect(status().isNotFound());
+
+        verify(petRepository, never()).save(any(Pet.class));
+        assertThat(pet.getName()).isEqualTo("Basil");
+        assertThat(pet.getBirthDate()).isEqualTo(LocalDate.of(2024, 2, 29));
+        assertThat(pet.getType().getId()).isEqualTo(6);
+    }
+
+    @Test
+    void shouldRejectCreationWithUnknownPetTypeWithoutAddingPet() throws Exception {
+        Owner owner = setupPet().getOwner();
+        given(ownerRepository.findById(2)).willReturn(Optional.of(owner));
+        given(petRepository.findPetTypeById(999)).willReturn(Optional.empty());
+
+        mvc.perform(post("/owners/2/pets")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"name": "New pet", "typeId": 999, "birthDate": "2020-01-01"}
+                    """))
+            .andExpect(status().isNotFound());
+
+        verify(petRepository, never()).save(any(Pet.class));
+        assertThat(owner.getPets()).hasSize(1);
+    }
+
 
     private Pet setupPet() {
         Owner owner = new Owner();
@@ -153,6 +197,7 @@ class PetResourceTest {
         Pet pet = new Pet();
 
         pet.setName("Basil");
+        pet.setBirthDate(LocalDate.of(2024, 2, 29));
         pet.setId(2);
 
         PetType petType = new PetType();

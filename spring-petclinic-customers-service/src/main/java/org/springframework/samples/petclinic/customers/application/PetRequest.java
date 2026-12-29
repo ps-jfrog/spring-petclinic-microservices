@@ -13,23 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.springframework.samples.petclinic.customers.web;
+package org.springframework.samples.petclinic.customers.application;
 
-import com.fasterxml.jackson.annotation.JsonFormat;
-import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.PastOrPresent;
+import jakarta.validation.constraints.Size;
 
-import java.util.Date;
+import java.time.LocalDate;
 
 /**
  * @author mszarlinski@bravurasolutions.com on 2016-12-05.
  */
-record PetRequest(
-                  @JsonFormat(pattern = "yyyy-MM-dd")
-                  @PastOrPresent Date birthDate,
-                  @Size(min = 1)
-                  String name,
-                  int typeId
+public record PetRequest(
+    @PastOrPresent LocalDate birthDate,
+    @Size(min = 1) String name,
+    int typeId
 ) {
-
 }

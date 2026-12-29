@@ -19,7 +19,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import org.springframework.core.style.ToStringCreator;
 
-import java.util.Date;
+import java.time.LocalDate;
 import java.util.Objects;
 
 /**
@@ -42,8 +42,7 @@ public class Pet {
     private String name;
 
     @Column(name = "birth_date")
-    @Temporal(TemporalType.DATE)
-    private Date birthDate;
+    private LocalDate birthDate;
 
     @ManyToOne
     @JoinColumn(name = "type_id")
@@ -53,6 +52,19 @@ public class Pet {
     @JoinColumn(name = "owner_id")
     @JsonIgnore
     private Owner owner;
+
+    public Pet() {
+    }
+
+    Pet(String name, LocalDate birthDate, PetType type) {
+        updateDetails(name, birthDate, type);
+    }
+
+    public void updateDetails(String name, LocalDate birthDate, PetType type) {
+        this.name = name;
+        this.birthDate = birthDate;
+        this.type = type;
+    }
 
     @Override
     public String toString() {
@@ -74,7 +86,7 @@ public class Pet {
         return this.name;
     }
 
-    public Date getBirthDate() {
+    public LocalDate getBirthDate() {
         return this.birthDate;
     }
 
@@ -94,7 +106,7 @@ public class Pet {
         this.name = name;
     }
 
-    public void setBirthDate(Date birthDate) {
+    public void setBirthDate(LocalDate birthDate) {
         this.birthDate = birthDate;
     }
 
